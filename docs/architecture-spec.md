@@ -232,9 +232,12 @@ All `POST/PUT` bodies are JSON; validation errors return `400` with `{"error": "
 ## 4. Frontend Page Structure
 
 Server-rendered Jinja2 (`templates/`) + `static/app.js` (fetch-based AJAX) + `static/style.css`.
-Chart.js is planned for price-history/projection charts but not yet vendored/wired in — both
-`/history/<ticker>` and `/analysis` currently render their series as plain tables; swap in Chart.js
-as a drop-in enhancement once vendored locally (see §7 — deliberately no CDN dependency).
+Charts are a small hand-rolled inline-SVG line renderer (`renderLineChart()` in `static/app.js`), not
+Chart.js — the build environment has no path to any CDN to vendor a library from, and a dependency-free
+renderer covering exactly what this app needs (single-series line charts with gridlines/tooltips) avoids
+that problem entirely while keeping the "no CDN, no build step" constraint from §7. `/history/<ticker>`
+still renders its series as a plain table (not yet switched over); `/analysis` (projected value) and
+`/portfolio` (per-holding value + share-count growth, after clicking Project) use `renderLineChart()`.
 
 1. **Dashboard (`/`)** — refresh button, per-account summary cards, aggregate portfolio value.
 2. **Research page (`/research/<ticker>`)** — summary stat grid, dividend payment history table,
@@ -357,7 +360,7 @@ At the target date: `projected_value = shares * price`,
 | Calculations | Plain Python (no numpy dependency needed in practice; kept in requirements.txt for future use) |
 | Database | SQLite via the `sqlite3` stdlib module, no ORM |
 | Frontend | Jinja2 server-rendered templates + vanilla JS (`fetch`), no build step |
-| Charts | Chart.js, vendored locally when added (no CDN) — not yet wired in |
+| Charts | Hand-rolled inline-SVG line chart (`renderLineChart()` in `static/app.js`) — no library/CDN |
 | Config/secrets | `python-dotenv` + `config.py`, `.env` gitignored |
 
 ---
@@ -377,16 +380,26 @@ At the target date: `projected_value = shares * price`,
   simplified from the old two-call research/history split) / `ensure_fresh()`, with rate limiting and
   error isolation (one bad ticker doesn't abort the batch).
 - `app.py`: all routes from §3, backed by minimal-but-functional Jinja2 templates for all 5 pages.
+- "Show your work" transparency: `analyze_ticker()` returns a `methodology` block (the actual
+  first/last price+date the appreciation CAGR came from, the dividend-growth CAGR derivation, and a
+  per-horizon formula string with real numbers substituted in); the Analysis page renders these plus a
+  projected-value growth chart. The DRIP simulation (`_simulate_holding()`/`project_holding()`) returns
+  an `assumptions` block (rates used, payout frequency, months simulated, reinvest/buying flags) and a
+  yearly `series` of {date, shares, value}; the Portfolio page renders assumptions text plus per-holding
+  value and share-count growth charts after clicking Project.
 - Smoke-tested end-to-end: app boots, all pages return 200, account/holding CRUD works, analysis and
   portfolio projection endpoints degrade gracefully (502 with a clear error) when a ticker has no
-  cached data instead of crashing.
+  cached data instead of crashing. New methodology/series/assumptions fields verified against a mocked
+  `yahoo_finance_client` fetch (correct CAGR, correct formula strings, monotonically increasing
+  shares/value series through a full app request, not just the calculation layer in isolation).
 
 **Remaining:**
 1. **Verify against live Yahoo Finance data** (§5) — this is the critical path; run the app (or
    `python -m yahoo_finance_client SCHD`) from a machine with real network access, check
    `data/debug_data/` against what's displayed, and fix `_infer_payout_frequency` or the stats
    derivation in `yahoo_finance_client.py` if anything's off.
-2. **Chart.js** — vendor locally, wire into `/history/<ticker>` and `/analysis`.
+2. **`/history/<ticker>` still renders as a plain table** — swap in `renderLineChart()` (already used
+   on Analysis/Portfolio) for the price series.
 3. **Polish** — empty/error states, refresh staleness indicators surfaced more visibly in the UI,
    a simple refresh-log/diagnostics view.
 4. **Security pass before any non-local exposure** — bind to `127.0.0.1` by default (already the

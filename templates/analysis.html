@@ -21,8 +21,26 @@
     </div>
     <p class="muted" id="r-window"></p>
 
+    <div class="methodology" id="methodology">
+      <h3>How these numbers were calculated</h3>
+      <dl>
+        <dt>Appreciation rate</dt><dd id="m-appreciation-formula"></dd>
+        <dt>Dividend growth rate</dt><dd id="m-dividend-formula"></dd>
+        <dt>Shares purchased</dt><dd id="m-shares-note"></dd>
+      </dl>
+    </div>
+
+    <div class="chart-row">
+      <div class="chart-container" id="value-chart"></div>
+    </div>
+
     <table class="data-table">
-      <thead><tr><th>Years</th><th>Projected Price</th><th>Projected Annual Div/Share</th><th>Projected Monthly Dividend</th></tr></thead>
+      <thead>
+        <tr>
+          <th>Years</th><th>Projected Price</th><th>Projected Annual Div/Share</th>
+          <th>Projected Monthly Dividend</th><th>Price Calculation</th><th>Dividend Calculation</th>
+        </tr>
+      </thead>
       <tbody id="projection-rows"></tbody>
     </table>
   </div>
@@ -57,11 +75,31 @@ document.getElementById('analysis-form').addEventListener('submit', async (e) =>
     document.getElementById('r-dividend').textContent = (data.avg_dividend_dollar ?? '-') + ' (' + (data.avg_dividend_pct ?? '-') + '%)';
     document.getElementById('r-window').textContent = `Based on ${data.history_window_years ?? '?'} year(s) of cached price history.`;
 
+    const m = data.methodology || {};
+    const app = m.appreciation || {};
+    document.getElementById('m-appreciation-formula').innerHTML = app.formula
+      ? `<code>${app.formula} = ${app.rate_pct}%</code> -- from $${app.first_price} on ${app.first_date} to $${app.last_price} on ${app.last_date}`
+      : 'Not enough price history to compute.';
+    const div = m.dividend || {};
+    document.getElementById('m-dividend-formula').innerHTML = div.growth_rate_pct != null
+      ? `<code>${div.growth_rate_pct}% CAGR</code> -- ${div.growth_note} (TTM dividend $${div.ttm_dividend} from ${div.ttm_payment_count} payment(s).)`
+      : (div.growth_note || '');
+    document.getElementById('m-shares-note').textContent = m.shares_note || '';
+
+    const valueSeries = [{ x: 'Now', y: data.current_value }].concat(
+      data.projections.map((p) => ({ x: `Yr ${p.years}`, y: p.projected_value }))
+    );
+    renderLineChart(document.getElementById('value-chart'), valueSeries, {
+      title: 'Projected Total Value',
+      color: '#4f8cff',
+      yFormat: (v) => '$' + Math.round(v).toLocaleString(),
+    });
+
     const tbody = document.getElementById('projection-rows');
     tbody.innerHTML = '';
     for (const p of data.projections) {
       const tr = document.createElement('tr');
-      tr.innerHTML = `<td>${p.years}</td><td>$${p.projected_price ?? '-'}</td><td>$${p.projected_annual_dividend_per_share ?? '-'}</td><td>$${p.projected_monthly_dividend ?? '-'}</td>`;
+      tr.innerHTML = `<td>${p.years}</td><td>$${p.projected_price ?? '-'}</td><td>$${p.projected_annual_dividend_per_share ?? '-'}</td><td>$${p.projected_monthly_dividend ?? '-'}</td><td><code>${p.price_formula ?? '-'}</code></td><td><code>${p.dividend_formula ?? '-'}</code></td>`;
       tbody.appendChild(tr);
     }
     resultsEl.classList.remove('hidden');

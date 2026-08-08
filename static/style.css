@@ -92,3 +92,18 @@ input[type="text"], input[type="number"], input[type="date"] {
 .account-block { margin: 2rem 0; }
 
 .empty-state { color: var(--muted); padding: 2rem 0; }
+
+.chart-row { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0; }
+.chart-container { flex: 1 1 280px; min-width: 0; }
+.line-chart { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; display: block; }
+.chart-gridline { stroke: var(--border); stroke-width: 1; }
+.chart-axis-label { fill: var(--muted); font-size: 10px; }
+.chart-line { fill: none; stroke-width: 2; }
+.chart-title { fill: var(--text); font-size: 12px; font-weight: 600; }
+
+.methodology { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1rem 0; font-size: 0.9rem; }
+.methodology h3 { margin-top: 0; font-size: 0.95rem; }
+.methodology code { background: var(--bg); padding: 0.1rem 0.4rem; border-radius: 4px; font-size: 0.85rem; }
+.methodology dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.75rem; margin: 0.5rem 0; }
+.methodology dt { color: var(--muted); }
+.methodology dd { margin: 0; }
