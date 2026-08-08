@@ -8,13 +8,13 @@ load_dotenv()
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 DB_PATH = os.path.join(DATA_DIR, "dividendapp.db")
-DEBUG_HTML_DIR = os.path.join(DATA_DIR, "debug_html")
+DEBUG_DATA_DIR = os.path.join(DATA_DIR, "debug_data")
 
-# Saves the raw HTML fetched from stockanalysis.com on every refresh (success or
-# failure) to DEBUG_HTML_DIR, so a parsing problem can be diagnosed from what the
-# scraper actually saw without re-running curl by hand. Harmless to leave on --
-# each page overwrites the previous pull, so this never grows unbounded.
-SAVE_DEBUG_HTML = os.environ.get("SAVE_DEBUG_HTML", "true").strip().lower() in ("1", "true", "yes")
+# Saves what yfinance actually returned (the price/dividend history DataFrame as CSV,
+# and the best-effort .info dict as JSON) on every refresh, so a bad-looking result can
+# be diagnosed from data/debug_data/ instead of guessing. Harmless to leave on -- each
+# ticker overwrites its previous pull, so this never grows unbounded.
+SAVE_DEBUG_DATA = os.environ.get("SAVE_DEBUG_DATA", "true").strip().lower() in ("1", "true", "yes")
 
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8080"))
@@ -22,9 +22,6 @@ FLASK_DEBUG = os.environ.get("FLASK_DEBUG", "false").strip().lower() in ("1", "t
 
 STALE_AFTER_HOURS = float(os.environ.get("STALE_AFTER_HOURS", "24"))
 REFRESH_ALL_DELAY_SECONDS = float(os.environ.get("REFRESH_ALL_DELAY_SECONDS", "1.5"))
-SCRAPER_USER_AGENT = os.environ.get("SCRAPER_USER_AGENT", "dividendapp/0.1 (personal use)")
-
-STOCKANALYSIS_BASE = "https://stockanalysis.com"
 
 
 def _get_or_create_secret_key():

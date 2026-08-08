@@ -1,16 +1,18 @@
 # Dividend Investment Tracking App — Technical Specification & Implementation Plan
 
 Status: Phase 0–1 scaffolded (see repo root). Sections below are the original design spec;
-update them as implementation reveals corrections (especially §5 — the scraper was written
-without live access to `stockanalysis.com` and needs verification, see the module docstring
-in `stockanalysis_client.py`).
+update them as implementation reveals corrections. The data source was originally
+`stockanalysis.com` (HTML scraping) but switched to Yahoo Finance via the `yfinance` library
+(§5) after the scraping approach proved too fragile to trust. Neither has been verified
+against live data yet — the environment used to build this has no network access to either
+site — see the module docstring in `yahoo_finance_client.py` for how to verify/fix it.
 
 ---
 
 ## 1. System Architecture
 
 Single-user, local-first app. One Python process serves both the API and the server-rendered UI;
-SQLite is the only datastore; the only outbound network calls are to `stockanalysis.com`.
+SQLite is the only datastore; the only outbound network calls are to Yahoo Finance (via `yfinance`).
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -30,18 +32,18 @@ SQLite is the only datastore; the only outbound network calls are to `stockanaly
 │                        Flask app  (app.py)                              │
 │  Route handlers — thin: parse request → call module → render/return     │
 ├───────────────┬───────────────────┬───────────────────┬─────────────────┤
-│  db.py         │  stockanalysis_   │  analysis.py       │  sync.py        │
+│  db.py         │  yahoo_finance_   │  analysis.py       │  sync.py        │
 │  SQLite conn,  │  client.py        │  appreciation,     │  orchestrates   │
-│  schema, CRUD  │  fetch + parse    │  dividend growth,  │  "refresh all"  │
-│                │  dividend/history │  projections,      │  across every   │
-│                │  pages            │  DRIP simulation   │  tracked ticker │
+│  schema, CRUD  │  one yfinance     │  dividend growth,  │  "refresh all"  │
+│                │  call -> price +  │  projections,      │  across every   │
+│                │  dividend data    │  DRIP simulation   │  tracked ticker │
 └───────┬────────┴─────────┬─────────┴─────────────────────┴───────┬───────┘
-        │                  │ requests.get()                        │
+        │                  │ yfinance (curl_cffi under the hood)   │
         ▼                  ▼                                       │
 ┌──────────────────┐  ┌─────────────────────────────────┐          │
-│  SQLite file      │  │  stockanalysis.com               │◄─────────┘
-│  data/dividend    │  │  /etf/{ticker}/dividend/         │
-│  app.db           │  │  /etf/{ticker}/history/          │
+│  SQLite file      │  │  Yahoo Finance                   │◄─────────┘
+│  data/dividend    │  │  Ticker.history() -- OHLCV +      │
+│  app.db           │  │  Dividends column in one call    │
 └──────────────────┘  └─────────────────────────────────┘
 ```
 
@@ -49,9 +51,13 @@ SQLite is the only datastore; the only outbound network calls are to `stockanaly
 
 1. Browser → `POST /api/refresh_all`.
 2. `app.py` calls `sync.refresh_all(conn)`.
-3. `sync.py` reads every distinct ticker referenced by a `holdings` row, and for each:
-   a. `stockanalysis_client.fetch_dividend_page(ticker)` → parsed dict → `db.insert_dividend_research(...)`.
-   b. `stockanalysis_client.fetch_history_page(ticker)` → list of daily rows → `db.upsert_price_history(...)`.
+3. `sync.py` reads every distinct ticker referenced by a `holdings` row, and for each calls
+   `yahoo_finance_client.fetch_ticker_data(ticker)`, which:
+   a. Fetches one `yf.Ticker(ticker).history(period="10y")` DataFrame — its OHLCV columns become
+      `db.upsert_price_history(...)` rows, and its non-zero `Dividends` column entries become
+      `db.upsert_dividend_payments(...)` rows.
+   b. Derives yield/TTM-dividend/payout-frequency stats from that same data (see §5) and best-effort
+      pulls fund name + payout ratio from `yf.Ticker().get_info()`, then `db.insert_dividend_research(...)`.
 4. Each ticker's outcome (ok/error) is appended to a `refresh_log` row.
 5. Response JSON summarizes: tickers refreshed, tickers failed (with reason), timestamp.
 6. Browser updates the dashboard's "last refreshed" banner.
@@ -162,7 +168,7 @@ CREATE TABLE IF NOT EXISTS holdings (
 CREATE TABLE IF NOT EXISTS refresh_log (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     ticker        TEXT,                 -- NULL for a whole-app "refresh all" summary row
-    kind          TEXT NOT NULL,        -- 'research' | 'history' | 'refresh_all'
+    kind          TEXT NOT NULL,        -- 'refresh' (one ticker) | 'refresh_all'
     status        TEXT NOT NULL,        -- 'ok' | 'error'
     error_message TEXT,
     started_at    TEXT NOT NULL,
@@ -198,9 +204,9 @@ Notes:
 | Method | Path | Body / Query | Response |
 |---|---|---|---|
 | GET | `/api/research/<ticker>` | — | Latest cached `dividend_research` row + `dividend_payments` list. `404` if never pulled. |
-| POST | `/api/research/<ticker>/refresh` | — | Fetches `/etf/<ticker>/dividend/` now, upserts, returns fresh JSON. `502` on scrape/parse failure. |
+| POST | `/api/research/<ticker>/refresh` | — | Runs a full Yahoo Finance refresh for this ticker now (same call as History's refresh — one `yfinance` pull covers both), returns fresh JSON. `502` on fetch failure. |
 | GET | `/api/history/<ticker>?range=1y` | `range`: `1m,6m,ytd,1y,5y,max` (default `5y`) | Cached `price_history` rows in range, ascending by date. |
-| POST | `/api/history/<ticker>/refresh` | — | Fetches `/etf/<ticker>/history/` now, upserts rows. |
+| POST | `/api/history/<ticker>/refresh` | — | Same combined refresh as above, for callers that only care about price history. |
 | POST | `/api/refresh_all` | — | Runs `sync.refresh_all()` across every ticker referenced by any holding. Backs the Feature 5 "Refresh" button. |
 
 Staleness rule: `/research/<ticker>` and `/history/<ticker>` auto-refresh only if there's no cached
@@ -240,37 +246,51 @@ as a drop-in enhancement once vendored locally (see §7 — deliberately no CDN 
 
 ---
 
-## 5. Data Parsing & Scraping Strategy for stockanalysis.com
+## 5. Data Source: Yahoo Finance via `yfinance`
 
-**This section needs live verification before being trusted.** It was written (and the scraper in
-`stockanalysis_client.py` implemented) without live access to `stockanalysis.com` — the environment
-that authored this code had that domain blocked at the network layer. `stockanalysis_client.py`'s
-module docstring has the concrete steps to verify/fix it; summary:
+**Originally this app scraped `stockanalysis.com`'s HTML pages directly.** That approach was dropped —
+the site has no public API, so it meant guessing table columns and summary-stat label text with no way
+to verify against the live DOM from the build environment, which is exactly the kind of fragility a
+"light backend" shouldn't depend on. It's replaced with `yahoo_finance_client.py`, built on the
+`yfinance` library (pinned to `1.5.2` in `requirements.txt`).
 
-1. **Check for a hidden JSON hydration source first.** stockanalysis.com is a Next.js site; view-source
-   or the Network tab may reveal an embedded `__NEXT_DATA__` blob or an internal `/api/...` JSON route
-   the page calls client-side. If either exists, prefer it over HTML scraping — far more stable across
-   redesigns than CSS-selector/table scraping.
-2. **Fallback (what's currently implemented): resilient HTML scraping.**
-   - `requests` with an honest `User-Agent` (`config.SCRAPER_USER_AGENT`), retry-with-backoff on
-     `429`/`5xx`, hard-fail with a clear message on `403`.
-   - `pandas.read_html` for `<table>` elements (dividend payment history, price history).
-   - Summary stat tiles (yield, payout frequency, etc.) extracted via a label/value line-pairing scan
-     over the page's visible text (`_extract_label_value_pairs` in `stockanalysis_client.py`) — this
-     avoids depending on CSS classes/IDs that a redesign would break, at the cost of being somewhat
-     fragile to *label wording* changes instead.
-3. **Politeness & reliability:**
-   - Cache aggressively (§3 staleness rule) — never refetch more than once per explicit refresh or once
-     per `STALE_AFTER_HOURS`.
-   - Rate-limited (`REFRESH_ALL_DELAY_SECONDS`) sequential requests in `sync.refresh_all()`.
-   - Check `https://stockanalysis.com/robots.txt` and terms of service before scraping in earnest — if
-     disallowed, evaluate the paid stockanalysis.com API product instead.
+**Why `yfinance` instead of hand-rolling requests to Yahoo's endpoints directly:** Yahoo's chart API
+requires a session cookie + "crumb" token and TLS fingerprint that a plain `requests` call doesn't
+produce; `yfinance` 1.x handles this internally via `curl_cffi` (browser TLS impersonation) rather than
+plain `requests`. This was confirmed by inspecting the installed library's source — `Ticker.history()`
+and `Ticker.get_info()` route through `yfinance/data.py`'s cookie/crumb handling, not a bare HTTP GET.
+Re-implementing that by hand would be reinventing a maintenance burden `yfinance` already carries.
 
-**Before trusting real numbers from this app:** run `python -m stockanalysis_client SCHD` from a
-machine that can reach the site, compare the output to what the page actually shows, and fix
-`_STAT_LABELS`/table column mapping in `stockanalysis_client.py` as needed. Save the fetched HTML into
-`tests/fixtures/` and pin a regression test so a future site redesign fails a test instead of silently
-returning wrong numbers.
+**What one call gives us:** `yf.Ticker(ticker).history(period="10y", interval="1d", auto_adjust=False)`
+returns a single DataFrame indexed by date with `Open/High/Low/Close/Volume` **and** a `Dividends`
+column (non-zero on ex-dividend dates) and a `Stock Splits` column — confirmed against the installed
+library's actual signature (`yfinance/scrapers/history.py`), not assumed. This single call covers both
+"price history" (Feature 2) and "dividend payment history" (part of Feature 1) — no separate page/table
+to parse, no column-name guessing.
+
+**What still needs live verification:** the environment used to build this has no network path to
+Yahoo Finance either (confirmed via a separate reconnaissance session in a "trusted network" environment
+that hit the same block), so the actual returned data shape has not been inspected — only the library's
+source code and function signatures were. Two things in particular to sanity-check on a real ticker:
+
+1. **`payout_frequency` inference** (`_infer_payout_frequency` in `yahoo_finance_client.py`): computed
+   from the median gap between the last ~9 ex-dividend dates (≤45 days → monthly, ≤135 → quarterly,
+   ≤270 → semi-annual, else annual). This is a heuristic, not data Yahoo provides directly — check it
+   against a real monthly-payer (e.g. a covered-call ETF) and a real quarterly-payer.
+2. **`yf.Ticker().get_info()`** — used only for the fund's display name and (best-effort) payout ratio,
+   deliberately kept off the critical path since it's a separate, slower, historically flaky endpoint.
+   If it fails or returns partial data, refresh still succeeds using only `.history()` data; `name` and
+   `payout_ratio_pct` just stay `None`.
+
+**Diagnosing a bad-looking result:** every refresh saves what was actually returned to
+`data/debug_data/<TICKER>_history.csv` (the full history DataFrame) and
+`data/debug_data/<TICKER>_info.json` (the best-effort info dict), overwritten each pull, gitignored —
+see `_save_debug_data` in `yahoo_finance_client.py`. Check those files against what the app displays
+before assuming a bug in the calculation layer (`analysis.py`) rather than the data layer.
+
+**Politeness & reliability:** cache aggressively (§3 staleness rule — never refetch more than once per
+explicit refresh or once per `STALE_AFTER_HOURS`), rate-limited (`REFRESH_ALL_DELAY_SECONDS`) sequential
+requests in `sync.refresh_all()`, retry-with-backoff on transient failures in `_history_with_retry`.
 
 ---
 
@@ -333,8 +353,7 @@ At the target date: `projected_value = shares * price`,
 | Layer | Choice |
 |---|---|
 | Backend framework | Flask |
-| HTTP client (scraping) | `requests`, with retry/backoff |
-| HTML parsing | `pandas.read_html` + BeautifulSoup4 fallback |
+| Market data | `yfinance` (wraps Yahoo Finance's internal API; handles session/crumb/TLS-fingerprint requirements internally via `curl_cffi`) |
 | Calculations | Plain Python (no numpy dependency needed in practice; kept in requirements.txt for future use) |
 | Database | SQLite via the `sqlite3` stdlib module, no ORM |
 | Frontend | Jinja2 server-rendered templates + vanilla JS (`fetch`), no build step |
@@ -347,20 +366,26 @@ At the target date: `projected_value = shares * price`,
 
 **Done (this scaffold):**
 - Repo structure, `config.py`, `db.py` (full schema), `requirements.txt`, `.env.example`, `.gitignore`.
-- `stockanalysis_client.py`: fetch + parse functions (needs live-site verification, see §5).
+- `yahoo_finance_client.py`: single-call fetch (price + dividend history from one `yfinance` DataFrame,
+  best-effort name/payout-ratio from `.get_info()`), payout-frequency inference, debug-data capture.
+  Verified against the installed library's actual source (signatures, cookie/crumb handling) but not
+  yet against live Yahoo Finance data — no network path to it from the build environment (see §5).
 - `analysis.py`: CAGR, dividend growth, Feature 3 projections, Feature 4 DRIP simulation — verified
-  against synthetic seeded data (7% price CAGR, 5% dividend growth both computed correctly).
-- `sync.py`: `refresh_all()` / `refresh_ticker()` / `ensure_fresh()` with rate limiting and error
-  isolation (one bad ticker doesn't abort the batch).
+  against synthetic seeded data (7% price CAGR, 5% dividend growth both computed correctly) and against
+  a mocked `yahoo_finance_client` fetch exercising the full parse path.
+- `sync.py`: `refresh_all()` / `refresh_ticker()` (now a single combined fetch+store per ticker,
+  simplified from the old two-call research/history split) / `ensure_fresh()`, with rate limiting and
+  error isolation (one bad ticker doesn't abort the batch).
 - `app.py`: all routes from §3, backed by minimal-but-functional Jinja2 templates for all 5 pages.
 - Smoke-tested end-to-end: app boots, all pages return 200, account/holding CRUD works, analysis and
   portfolio projection endpoints degrade gracefully (502 with a clear error) when a ticker has no
   cached data instead of crashing.
 
 **Remaining:**
-1. **Verify the scraper against the live site** (§5) — this is the critical path; nothing else matters
-   if `stockanalysis_client.py` can't actually pull real data. Run it from a machine that can reach
-   `stockanalysis.com`, fix field mappings, add fixture-based regression tests.
+1. **Verify against live Yahoo Finance data** (§5) — this is the critical path; run the app (or
+   `python -m yahoo_finance_client SCHD`) from a machine with real network access, check
+   `data/debug_data/` against what's displayed, and fix `_infer_payout_frequency` or the stats
+   derivation in `yahoo_finance_client.py` if anything's off.
 2. **Chart.js** — vendor locally, wire into `/history/<ticker>` and `/analysis`.
 3. **Polish** — empty/error states, refresh staleness indicators surfaced more visibly in the UI,
    a simple refresh-log/diagnostics view.

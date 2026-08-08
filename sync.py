@@ -1,49 +1,39 @@
-"""Orchestrates pulling fresh research + history data for tracked tickers."""
+"""Orchestrates pulling fresh price/dividend data for tracked tickers."""
 import time
 from datetime import datetime, timedelta
 
 import config
 import db
-import stockanalysis_client as sa
+import yahoo_finance_client as yf_client
 
 
 def refresh_ticker(conn, ticker):
-    """Pulls both the dividend-research and history pages for one ticker. Returns
-    (ok: bool, error: str | None). Never raises -- failures are logged and reported
-    back to the caller so refresh_all() can keep going with other tickers."""
+    """Pulls price history + dividend data for one ticker from Yahoo Finance (both come
+    back from a single yfinance call). Returns (ok: bool, error: str | None). Never
+    raises -- failures are logged and reported back to the caller so refresh_all() can
+    keep going with other tickers."""
+    ticker = ticker.upper()
     db.upsert_ticker(conn, ticker)
-    ok = True
-    error = None
-
     started = datetime.utcnow().isoformat()
     try:
-        result = sa.fetch_dividend_page(ticker)
-        stats = result["stats"]
-        db.insert_dividend_research(conn, ticker, stats, source_url=sa.dividend_url(ticker))
-        db.upsert_dividend_payments(conn, ticker, result["payments"])
-        db.upsert_ticker(conn, ticker, payout_frequency=stats.get("payout_frequency"))
-        db.log_refresh(conn, ticker, "research", "ok", None, started, datetime.utcnow().isoformat())
+        result = yf_client.fetch_ticker_data(ticker)
+        db.upsert_price_history(conn, ticker, result["price_history"])
+        db.upsert_dividend_payments(conn, ticker, result["dividend_payments"])
+        db.insert_dividend_research(conn, ticker, result["stats"], source_url=yf_client.profile_url(ticker))
+        db.upsert_ticker(
+            conn, ticker, name=result.get("name"), payout_frequency=result["stats"].get("payout_frequency")
+        )
+        db.log_refresh(conn, ticker, "refresh", "ok", None, started, datetime.utcnow().isoformat())
+        return True, None
     except Exception as exc:  # noqa: BLE001 -- must not abort refresh_all() for one bad ticker
-        ok = False
         error = str(exc)
-        db.log_refresh(conn, ticker, "research", "error", error, started, datetime.utcnow().isoformat())
-
-    started = datetime.utcnow().isoformat()
-    try:
-        rows = sa.fetch_history_page(ticker)
-        db.upsert_price_history(conn, ticker, rows)
-        db.log_refresh(conn, ticker, "history", "ok", None, started, datetime.utcnow().isoformat())
-    except Exception as exc:  # noqa: BLE001
-        ok = False
-        error = (error + "; " if error else "") + str(exc)
-        db.log_refresh(conn, ticker, "history", "error", str(exc), started, datetime.utcnow().isoformat())
-
-    return ok, error
+        db.log_refresh(conn, ticker, "refresh", "error", error, started, datetime.utcnow().isoformat())
+        return False, error
 
 
 def refresh_all(conn, tickers=None):
     """Refreshes every ticker referenced by a holding (Feature 5), or an explicit
-    ticker list. Rate-limited between tickers to be polite to stockanalysis.com."""
+    ticker list. Rate-limited between tickers to be polite to Yahoo Finance."""
     tickers = tickers or db.list_holding_tickers(conn)
     started_at = datetime.utcnow().isoformat()
     refreshed, failed = [], []
