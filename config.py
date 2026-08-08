@@ -8,6 +8,13 @@ load_dotenv()
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 DB_PATH = os.path.join(DATA_DIR, "dividendapp.db")
+DEBUG_HTML_DIR = os.path.join(DATA_DIR, "debug_html")
+
+# Saves the raw HTML fetched from stockanalysis.com on every refresh (success or
+# failure) to DEBUG_HTML_DIR, so a parsing problem can be diagnosed from what the
+# scraper actually saw without re-running curl by hand. Harmless to leave on --
+# each page overwrites the previous pull, so this never grows unbounded.
+SAVE_DEBUG_HTML = os.environ.get("SAVE_DEBUG_HTML", "true").strip().lower() in ("1", "true", "yes")
 
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8080"))

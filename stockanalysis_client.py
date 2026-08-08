@@ -6,20 +6,26 @@ at the network layer). The parsing logic below is a best-effort implementation b
 the page's general shape (a labeled summary-stat grid plus one or more HTML <table>
 elements), NOT a verified-against-the-real-DOM scrape. Before relying on this:
 
-  1. Run `python -m stockanalysis_client SCHD` from a machine that can reach the site
-     and inspect the printed output.
-  2. If it's missing fields or the tables look wrong, view-source (or the Network tab)
-     on https://stockanalysis.com/etf/schd/dividend/ and .../history/ and adjust
-     `_STAT_LABELS` / `_read_tables` below. Check first whether the page embeds a
-     `<script id="__NEXT_DATA__" type="application/json">` blob or calls an internal
-     JSON API client-side -- if so, prefer parsing that directly instead of the HTML
-     table/label scraping here, it's far more stable across redesigns.
-  3. Save the fetched HTML into tests/fixtures/ and add a regression test pinning the
-     parse output, so a future site redesign fails a test instead of silently returning
-     wrong numbers.
+  1. Just use the app normally (click Refresh, or add a holding) from a machine that
+     can reach stockanalysis.com. Every fetch -- success or failure -- saves the raw
+     HTML it received to data/debug_html/<TICKER>_dividend.html and
+     data/debug_html/<TICKER>_history.html (see `_save_debug_html` below), overwriting
+     on each pull. If the parsed data in the app looks wrong, open those two files
+     (or `python -m stockanalysis_client SCHD` for a quick CLI check) to see exactly
+     what the scraper saw.
+  2. If fields are missing or tables look wrong, check the saved HTML for whether the
+     page embeds a `<script id="__NEXT_DATA__" type="application/json">` blob or calls
+     an internal JSON API client-side -- if so, prefer parsing that directly instead of
+     the HTML table/label scraping here, it's far more stable across redesigns.
+     Otherwise adjust `_STAT_LABELS` / `_read_tables` / the table column maps below to
+     match the real markup.
+  3. Once fixed, copy a saved HTML file into tests/fixtures/ and add a regression test
+     pinning the parse output, so a future site redesign fails a test instead of
+     silently returning wrong numbers.
 
 Also check https://stockanalysis.com/robots.txt before scraping in earnest.
 """
+import os
 import re
 import time
 from datetime import datetime
@@ -73,13 +79,28 @@ def history_url(ticker):
     return f"{config.STOCKANALYSIS_BASE}/etf/{ticker.lower()}/history/"
 
 
+def _save_debug_html(ticker, page, html):
+    """Saves whatever HTML was actually fetched, before any parsing is attempted, so
+    a parse failure/wrong-data bug can be diagnosed from data/debug_html/ instead of
+    requiring a separate manual curl. Each (ticker, page) overwrites the previous
+    pull -- this is a live snapshot for debugging, not a history."""
+    if not config.SAVE_DEBUG_HTML:
+        return
+    os.makedirs(config.DEBUG_HTML_DIR, exist_ok=True)
+    path = os.path.join(config.DEBUG_HTML_DIR, f"{ticker.upper()}_{page}.html")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(html)
+
+
 def fetch_dividend_page(ticker):
     html = _get(dividend_url(ticker))
+    _save_debug_html(ticker, "dividend", html)
     return parse_dividend_page(html, source_url=dividend_url(ticker))
 
 
 def fetch_history_page(ticker):
     html = _get(history_url(ticker))
+    _save_debug_html(ticker, "history", html)
     return parse_history_page(html)
 
 
@@ -128,8 +149,11 @@ def _find_stat(pairs, labels):
 
 def _read_tables(html):
     try:
-        return pd.read_html(StringIO(html))
-    except ValueError:
+        # flavor="lxml" pins the parser explicitly -- pandas' default flavor list
+        # falls back to a bs4+html5lib combo that isn't in requirements.txt, and
+        # raises ImportError (not ValueError) when that fallback is missing.
+        return pd.read_html(StringIO(html), flavor="lxml")
+    except (ValueError, ImportError):
         return []
 
 

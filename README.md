@@ -11,16 +11,13 @@ See `docs/architecture-spec.md` for the full design spec (schema, API, formulas,
 ## ⚠️ Before you rely on this for real numbers
 
 The `stockanalysis.com` scraper (`stockanalysis_client.py`) was written without live access to the
-site and **has not been verified against the real page structure**. Run this first:
-
-```bash
-./venv/bin/python -m stockanalysis_client SCHD
-```
-
-and compare the output to what `https://stockanalysis.com/etf/schd/dividend/` and
-`.../history/` actually show. If fields are missing or wrong, see the module docstring in
-`stockanalysis_client.py` for how to fix it (and check `robots.txt`/terms of service before scraping
-in earnest).
+site and **has not been verified against the real page structure**. If Analysis/Research/History
+numbers look wrong: every refresh (button in the app, or `/api/*/refresh`, or first-time-adding-a-
+holding) saves the raw HTML it actually received to `data/debug_html/<TICKER>_dividend.html` and
+`data/debug_html/<TICKER>_history.html` (overwritten each pull, gitignored). Just use the app
+normally, then open those two files (or share them) to see exactly what the scraper saw vs. what it
+parsed out of it. See the module docstring in `stockanalysis_client.py` for how to fix the parser once
+you know what's wrong (and check `robots.txt`/terms of service before scraping in earnest).
 
 ## Setup
 
