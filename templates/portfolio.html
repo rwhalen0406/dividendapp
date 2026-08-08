@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block title %}Portfolio - Dividend Tracker{% endblock %}
+{% block content %}
+  <h1>Portfolio</h1>
+
+  <form id="add-account-form" class="inline-form">
+    <label>New Account Name <input type="text" id="new-account-name" placeholder="Fidelity Roth IRA" required></label>
+    <button type="submit" class="btn">Add Account</button>
+  </form>
+
+  <div class="inline-form">
+    <label>Project as of <input type="date" id="project-date"></label>
+    <button id="project-btn" class="btn primary">Project</button>
+  </div>
+  <p id="totals-row" class="stat-row hidden">
+    <span class="stat-tile"><span class="stat-label">Current Value</span><span class="stat-value" id="t-current"></span></span>
+    <span class="stat-tile"><span class="stat-label">Projected Value</span><span class="stat-value" id="t-projected"></span></span>
+    <span class="stat-tile"><span class="stat-label">Projected Monthly Dividend</span><span class="stat-value" id="t-monthly-div"></span></span>
+  </p>
+
+  {% for account in accounts %}
+    <section class="account-block">
+      <h2>{{ account.name }}</h2>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Ticker</th><th>Shares</th><th>Current Price</th><th>Current Value</th>
+            <th>Reinvest</th><th>Keep Buying</th><th>Monthly $</th>
+            <th>Projected Shares</th><th>Projected Value</th><th>Projected Monthly Div</th><th></th>
+          </tr>
+        </thead>
+        <tbody data-account-id="{{ account.id }}">
+          {% for h in holdings_by_account.get(account.id, []) %}
+            {% set t = tickers.get(h.ticker, {}) %}
+            <tr data-holding-id="{{ h.id }}">
+              <td><a href="{{ url_for('research_page', ticker=h.ticker) }}">{{ h.ticker }}</a></td>
+              <td>{{ h.shares }}</td>
+              <td>${{ t.last_price or '-' }}</td>
+              <td>${{ '%.2f'|format(h.shares * (t.last_price or 0)) }}</td>
+              <td><input type="checkbox" class="reinvest-toggle" {% if h.dividend_reinvest %}checked{% endif %}></td>
+              <td><input type="checkbox" class="buying-toggle" {% if h.continue_buying %}checked{% endif %}></td>
+              <td><input type="number" class="monthly-amount" value="{{ h.monthly_buy_amount }}" step="1" min="0"></td>
+              <td class="proj-shares">-</td>
+              <td class="proj-value">-</td>
+              <td class="proj-monthly-div">-</td>
+              <td><button class="btn small delete-holding">Delete</button></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <form class="inline-form add-holding-form" data-account-id="{{ account.id }}">
+        <input type="text" class="h-ticker" placeholder="Ticker" required>
+        <input type="number" class="h-shares" placeholder="Shares" step="0.001" min="0" required>
+        <label><input type="checkbox" class="h-reinvest" checked> Reinvest</label>
+        <label><input type="checkbox" class="h-buying"> Keep Buying</label>
+        <input type="number" class="h-monthly" placeholder="Monthly $" step="1" min="0">
+        <button type="submit" class="btn">Add Holding</button>
+      </form>
+    </section>
+  {% else %}
+    <p class="empty-state">No accounts yet -- add one above to start tracking holdings.</p>
+  {% endfor %}
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('add-account-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = document.getElementById('new-account-name').value.trim();
+  if (!name) return;
+  await fetch('/api/accounts', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+  });
+  location.reload();
+});
+
+document.querySelectorAll('.add-holding-form').forEach(form => {
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const accountId = form.dataset.accountId;
+    const body = {
+      ticker: form.querySelector('.h-ticker').value.trim().toUpperCase(),
+      shares: parseFloat(form.querySelector('.h-shares').value),
+      dividend_reinvest: form.querySelector('.h-reinvest').checked,
+      continue_buying: form.querySelector('.h-buying').checked,
+      monthly_buy_amount: parseFloat(form.querySelector('.h-monthly').value || '0'),
+    };
+    const res = await fetch(`/api/accounts/${accountId}/holdings`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!res.ok) { const d = await res.json(); alert('Failed: ' + d.error); return; }
+    location.reload();
+  });
+});
+
+document.querySelectorAll('.delete-holding').forEach(btn => {
+  btn.addEventListener('click', async (e) => {
+    const row = e.target.closest('tr');
+    if (!confirm('Delete this holding?')) return;
+    await fetch(`/api/holdings/${row.dataset.holdingId}`, { method: 'DELETE' });
+    row.remove();
+  });
+});
+
+document.querySelectorAll('tr[data-holding-id]').forEach(row => {
+  const holdingId = row.dataset.holdingId;
+  const patch = async (fields) => {
+    await fetch(`/api/holdings/${holdingId}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
+    });
+  };
+  row.querySelector('.reinvest-toggle').addEventListener('change', (e) => patch({ dividend_reinvest: e.target.checked }));
+  row.querySelector('.buying-toggle').addEventListener('change', (e) => patch({ continue_buying: e.target.checked }));
+  row.querySelector('.monthly-amount').addEventListener('change', (e) => patch({ monthly_buy_amount: parseFloat(e.target.value || '0') }));
+});
+
+const dateInput = document.getElementById('project-date');
+const tenYears = new Date();
+tenYears.setFullYear(tenYears.getFullYear() + 10);
+dateInput.value = tenYears.toISOString().slice(0, 10);
+
+document.getElementById('project-btn').addEventListener('click', async () => {
+  const btn = document.getElementById('project-btn');
+  btn.disabled = true;
+  btn.textContent = 'Projecting...';
+  try {
+    const res = await fetch('/api/portfolio/project', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ as_of_date: dateInput.value }),
+    });
+    const data = await res.json();
+    if (!res.ok) { alert('Projection failed: ' + data.error); return; }
+
+    for (const h of data.holdings) {
+      const row = document.querySelector(`tr[data-holding-id="${h.holding_id}"]`);
+      if (!row) continue;
+      row.querySelector('.proj-shares').textContent = h.projected_shares;
+      row.querySelector('.proj-value').textContent = '$' + h.projected_value;
+      row.querySelector('.proj-monthly-div').textContent = '$' + h.projected_monthly_dividend_income;
+    }
+    document.getElementById('t-current').textContent = '$' + data.totals.current_value;
+    document.getElementById('t-projected').textContent = '$' + data.totals.projected_value;
+    document.getElementById('t-monthly-div').textContent = '$' + data.totals.projected_monthly_dividend_income;
+    document.getElementById('totals-row').classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Project';
+  }
+});
+</script>
+{% endblock %}

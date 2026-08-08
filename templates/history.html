@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}{{ ticker }} History - Dividend Tracker{% endblock %}
+{% block content %}
+  <div class="page-header">
+    <h1>{{ ticker }} Price History</h1>
+    <button id="refresh-btn" class="btn" data-ticker="{{ ticker }}">Refresh</button>
+  </div>
+
+  <div class="range-selector">
+    {% for r in ['1m', '6m', 'ytd', '1y', '5y', 'max'] %}
+      <button class="range-btn" data-range="{{ r }}">{{ r|upper }}</button>
+    {% endfor %}
+  </div>
+
+  <p class="muted">Note: chart rendering is planned for a later phase (see docs/architecture-spec.md).
+  Data table below shows the same underlying rows.</p>
+
+  <table class="data-table">
+    <thead><tr><th>Date</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Volume</th></tr></thead>
+    <tbody id="history-rows"><tr><td colspan="6" class="muted">Loading...</td></tr></tbody>
+  </table>
+{% endblock %}
+{% block scripts %}
+<script>
+const ticker = {{ ticker|tojson }};
+
+async function loadRange(range) {
+  const res = await fetch(`/api/history/${ticker}?range=${range}`);
+  const data = await res.json();
+  const tbody = document.getElementById('history-rows');
+  tbody.innerHTML = '';
+  const rows = [...data.rows].reverse();
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="muted">No history cached yet.</td></tr>';
+    return;
+  }
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${r.date}</td><td>${r.open ?? '-'}</td><td>${r.high ?? '-'}</td><td>${r.low ?? '-'}</td><td>${r.close}</td><td>${r.volume ?? '-'}</td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+document.querySelectorAll('.range-btn').forEach(btn => {
+  btn.addEventListener('click', () => loadRange(btn.dataset.range));
+});
+
+document.getElementById('refresh-btn').addEventListener('click', async (e) => {
+  const btn = e.target;
+  btn.disabled = true;
+  try {
+    const res = await fetch(`/api/history/${ticker}/refresh`, { method: 'POST' });
+    if (res.ok) { loadRange('5y'); } else { const d = await res.json(); alert('Refresh failed: ' + d.error); }
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+loadRange('5y');
+</script>
+{% endblock %}

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Dashboard - Dividend Tracker{% endblock %}
+{% block content %}
+  <div class="page-header">
+    <h1>Dashboard</h1>
+    <button id="refresh-all-btn" class="btn primary">Refresh</button>
+  </div>
+  <p id="refresh-status" class="muted">
+    {% if last_refresh %}Last refresh: {{ last_refresh.finished_at }} ({{ last_refresh.status }}){% else %}Never refreshed yet{% endif %}
+  </p>
+
+  <div class="stat-row">
+    <div class="stat-tile">
+      <div class="stat-label">Total Portfolio Value</div>
+      <div class="stat-value">${{ "%.2f"|format(total_value) }}</div>
+    </div>
+  </div>
+
+  {% if not has_data %}
+    <p class="empty-state">No accounts yet. <a href="{{ url_for('portfolio_page') }}">Add your first account</a> to start tracking holdings.</p>
+  {% else %}
+    <div class="card-grid">
+      {% for a in accounts %}
+        <a class="card" href="{{ url_for('portfolio_page') }}">
+          <h3>{{ a.name }}</h3>
+          <p>{{ a.holding_count }} holding(s)</p>
+          <p class="stat-value">${{ "%.2f"|format(a.value) }}</p>
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('refresh-all-btn').addEventListener('click', async (e) => {
+  const btn = e.target;
+  btn.disabled = true;
+  btn.textContent = 'Refreshing...';
+  const status = document.getElementById('refresh-status');
+  try {
+    const res = await fetch('/api/refresh_all', { method: 'POST' });
+    const data = await res.json();
+    status.textContent = `Refreshed ${data.refreshed.length} ticker(s), ${data.failed.length} failed at ${data.finished_at}`;
+    if (data.failed.length) {
+      status.textContent += ' -- ' + data.failed.map(f => `${f.ticker}: ${f.error}`).join('; ');
+    }
+  } catch (err) {
+    status.textContent = 'Refresh failed: ' + err;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Refresh';
+  }
+});
+</script>
+{% endblock %}

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{{ ticker }} Research - Dividend Tracker{% endblock %}
+{% block content %}
+  <div class="page-header">
+    <h1>{{ ticker }} <span class="muted">{{ ticker_row.name or '' }}</span></h1>
+    <button id="refresh-btn" class="btn" data-ticker="{{ ticker }}">Refresh</button>
+  </div>
+
+  {% if not research %}
+    <p class="empty-state">No data pulled yet for {{ ticker }}.</p>
+  {% else %}
+    <p class="muted">Last pulled: {{ research.pulled_at }} &middot; <a href="{{ research.source_url }}" target="_blank" rel="noopener">source</a></p>
+    <div class="stat-row">
+      <div class="stat-tile"><div class="stat-label">Dividend Yield</div><div class="stat-value">{{ research.dividend_yield_pct }}%</div></div>
+      <div class="stat-tile"><div class="stat-label">Annual Dividend</div><div class="stat-value">${{ research.annual_dividend }}</div></div>
+      <div class="stat-tile"><div class="stat-label">Payout Frequency</div><div class="stat-value">{{ research.payout_frequency or '-' }}</div></div>
+      <div class="stat-tile"><div class="stat-label">Ex-Dividend Date</div><div class="stat-value">{{ research.ex_dividend_date or '-' }}</div></div>
+      <div class="stat-tile"><div class="stat-label">Payout Ratio</div><div class="stat-value">{{ research.payout_ratio_pct or '-' }}</div></div>
+    </div>
+
+    <h2>Dividend Payment History</h2>
+    <table class="data-table">
+      <thead><tr><th>Ex-Dividend Date</th><th>Amount</th><th>Payment Date</th></tr></thead>
+      <tbody>
+        {% for p in payments %}
+          <tr><td>{{ p.ex_dividend_date }}</td><td>${{ p.cash_amount }}</td><td>{{ p.payment_date or '-' }}</td></tr>
+        {% else %}
+          <tr><td colspan="3" class="muted">No payment history cached.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+
+  <p><a href="{{ url_for('history_page', ticker=ticker) }}">View price history &rarr;</a></p>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('refresh-btn').addEventListener('click', async (e) => {
+  const btn = e.target;
+  btn.disabled = true;
+  try {
+    const res = await fetch(`/api/research/${btn.dataset.ticker}/refresh`, { method: 'POST' });
+    if (res.ok) { location.reload(); } else { const d = await res.json(); alert('Refresh failed: ' + d.error); }
+  } finally {
+    btn.disabled = false;
+  }
+});
+</script>
+{% endblock %}

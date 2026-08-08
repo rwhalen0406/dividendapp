@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Analysis - Dividend Tracker{% endblock %}
+{% block content %}
+  <h1>Stock Analysis &amp; Projection</h1>
+
+  <form id="analysis-form" class="inline-form">
+    <label>Ticker <input type="text" id="ticker-input" list="known-tickers" placeholder="SCHD" required></label>
+    <datalist id="known-tickers">
+      {% for t in known_tickers %}<option value="{{ t }}">{% endfor %}
+    </datalist>
+    <label>Investment Amount ($) <input type="number" id="amount-input" min="1" step="0.01" placeholder="10000" required></label>
+    <button type="submit" class="btn primary">Analyze</button>
+  </form>
+
+  <div id="results" class="hidden">
+    <div class="stat-row">
+      <div class="stat-tile"><div class="stat-label">Current Price</div><div class="stat-value" id="r-price"></div></div>
+      <div class="stat-tile"><div class="stat-label">Shares Purchased</div><div class="stat-value" id="r-shares"></div></div>
+      <div class="stat-tile"><div class="stat-label">Avg Appreciation</div><div class="stat-value" id="r-appreciation"></div></div>
+      <div class="stat-tile"><div class="stat-label">Avg Dividend</div><div class="stat-value" id="r-dividend"></div></div>
+    </div>
+    <p class="muted" id="r-window"></p>
+
+    <table class="data-table">
+      <thead><tr><th>Years</th><th>Projected Price</th><th>Projected Annual Div/Share</th><th>Projected Monthly Dividend</th></tr></thead>
+      <tbody id="projection-rows"></tbody>
+    </table>
+  </div>
+  <p id="analysis-error" class="error hidden"></p>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('analysis-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const ticker = document.getElementById('ticker-input').value.trim().toUpperCase();
+  const amount = parseFloat(document.getElementById('amount-input').value);
+  const errorEl = document.getElementById('analysis-error');
+  const resultsEl = document.getElementById('results');
+  errorEl.classList.add('hidden');
+  resultsEl.classList.add('hidden');
+
+  const submitBtn = e.target.querySelector('button');
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Analyzing...';
+  try {
+    const res = await fetch('/api/analysis', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticker, amount }),
+    });
+    const data = await res.json();
+    if (!res.ok) { throw new Error(data.error || 'Analysis failed'); }
+
+    document.getElementById('r-price').textContent = '$' + data.current_price;
+    document.getElementById('r-shares').textContent = data.shares_purchased;
+    document.getElementById('r-appreciation').textContent = (data.avg_annual_appreciation_pct ?? '-') + '%';
+    document.getElementById('r-dividend').textContent = (data.avg_dividend_dollar ?? '-') + ' (' + (data.avg_dividend_pct ?? '-') + '%)';
+    document.getElementById('r-window').textContent = `Based on ${data.history_window_years ?? '?'} year(s) of cached price history.`;
+
+    const tbody = document.getElementById('projection-rows');
+    tbody.innerHTML = '';
+    for (const p of data.projections) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${p.years}</td><td>$${p.projected_price ?? '-'}</td><td>$${p.projected_annual_dividend_per_share ?? '-'}</td><td>$${p.projected_monthly_dividend ?? '-'}</td>`;
+      tbody.appendChild(tr);
+    }
+    resultsEl.classList.remove('hidden');
+  } catch (err) {
+    errorEl.textContent = err.message;
+    errorEl.classList.remove('hidden');
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Analyze';
+  }
+});
+</script>
+{% endblock %}
