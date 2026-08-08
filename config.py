@@ -10,7 +10,7 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 DB_PATH = os.path.join(DATA_DIR, "dividendapp.db")
 
 HOST = os.environ.get("HOST", "127.0.0.1")
-PORT = int(os.environ.get("PORT", "5001"))
+PORT = int(os.environ.get("PORT", "8080"))
 FLASK_DEBUG = os.environ.get("FLASK_DEBUG", "false").strip().lower() in ("1", "true", "yes")
 
 STALE_AFTER_HOURS = float(os.environ.get("STALE_AFTER_HOURS", "24"))

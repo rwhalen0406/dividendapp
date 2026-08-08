@@ -40,7 +40,7 @@ in earnest).
    ```bash
    ./venv/bin/python app.py
    ```
-   Then open http://127.0.0.1:5001
+   Then open http://127.0.0.1:8080
 
 4. Go to **Portfolio**, add an account, then add a holding by ticker -- this triggers a first-time
    data pull for that ticker. Use the **Refresh** button on the dashboard any time to re-pull research
